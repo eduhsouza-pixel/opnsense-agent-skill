@@ -21,7 +21,7 @@ Unlike filter rules, source and destination are **nested objects**:
 
 ```json
 {"rule": {
-  "enabled": "1",
+  "disabled": "0",
   "interface": "wan",
   "protocol": "TCP",
   "source": {"network": "any", "port": "", "not": "0"},
@@ -29,11 +29,17 @@ Unlike filter rules, source and destination are **nested objects**:
   "target": "192.168.1.50",
   "local-port": "443",
   "log": "1",
-  "description": "publish internal HTTPS"
+  "descr": "publish internal HTTPS"
 }}
 ```
 
 Note `local-port` uses a hyphen, not an underscore.
+
+**The on/off flag is inverted here.** Port forwards still use the legacy field
+names: `disabled` and `descr`, not `enabled` and `description`. The second
+argument of `firewall/d_nat/toggle_rule` is therefore the *disabled* value, so
+`toggle_rule <uuid> 0` **switches the port forward on**, while the same call on
+`firewall/filter` switches a rule off. Read the rule back after toggling it.
 
 Useful address tokens: `lanip` / `wanip` (the interface's own address), `lan` /
 `wan` (the interface network), `any`, a CIDR, or an alias name.

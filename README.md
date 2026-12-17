@@ -4,9 +4,10 @@ Agentic administration of **OPNsense** firewalls — REST API, `configd` and
 shell — for Claude Code, Cursor, GitHub Copilot, Windsurf, Cline, Zed, Codex
 CLI, Gemini CLI, OpenCode and any MCP client.
 
-Ships an offline index of **2399 API endpoints across 93 modules and 343
-controllers**, scraped from the official reference and repaired where that
-reference is wrong, so the agent looks endpoints up instead of guessing them.
+Ships an offline index of **2514 API endpoints across 93 modules and 350
+controllers**, generated from the OPNsense 26.7 source, so the agent looks
+endpoints up instead of guessing them. Adds guarded changes that undo themselves
+when something breaks, and an offline audit for any `config.xml`.
 
 Python 3.8+, standard library only. No pip install, no SDK.
 
@@ -20,14 +21,12 @@ The OPNsense API is large and its names are not guessable:
 | --- | --- |
 | `firewall/dnat` | `firewall/d_nat` |
 | `interfaces/vlan` | `interfaces/vlan_settings` |
-| `routes/routes/add_route` | `routes/routes/addroute` |
-| `addRule` | `add_rule` in the docs, `addRule` in the GUI — both work |
+| `kea/leases` | `kea/leases4` and `kea/leases6` |
 
-And the published reference is **generated per PHP class**, so actions inherited
-from a base class are missing from it entirely — including
-`firewall/filter/apply`, the call that makes any rule change take effect. Its
-HTTP method column is also, by its own admission, only the "most likely" verb:
-`wireguard/client/add_client` is published as `GET`.
+The published reference does not settle it either: it omits actions inherited
+from a base class — including `firewall/filter/apply`, the call that makes any
+rule change take effect — and its HTTP method column is only a "most likely"
+guess. This index is built from the OPNsense source, so both come from the code itself.
 
 Guessing produces a 404 that reads like "this feature doesn't exist". The index
 turns that into a suggestion:
@@ -36,7 +35,7 @@ turns that into a suggestion:
 $ opnsense.py get firewall/dnat/searchRule
 error: unknown endpoint /api/firewall/dnat/searchRule
   controllers in module firewall: firewall/alias, firewall/alias_util,
-  firewall/category, firewall/d_nat, firewall/filter, firewall/filter_base, ...
+  firewall/category, firewall/d_nat, firewall/filter, firewall/filter_util, ...
 ```
 
 Search understands networking vocabulary too, not just literal endpoint names:
@@ -74,13 +73,12 @@ mkdir -p .github && cp integrations/copilot/copilot-instructions.md .github/
 Claude Code can also install it as a plugin:
 
 ```
-/plugin marketplace add eduhsouza-pixel/opnsense-agent-skill
-/plugin install opnsense-agent-skill
+/plugin install opnsense-agent-skill --marketplace eduhsouza-pixel/opnsense-agent-skill
 ```
 
 ### MCP server
 
-Six typed tools for any MCP client — Claude Code and Desktop, Cursor, Windsurf,
+Ten typed tools for any MCP client — Claude Code and Desktop, Cursor, Windsurf,
 VS Code, Cline, Zed, Codex CLI, Gemini CLI, OpenCode.
 
 ```bash
@@ -123,14 +121,39 @@ python skills/opnsense/scripts/opnsense.py probe
 opnsense.py probe                        # connectivity, auth, version
 opnsense.py find port forward            # search by keyword or concept
 opnsense.py show firewall/d_nat          # every command + how to commit
-opnsense.py get  firewall/filter/search_rule
+opnsense.py search firewall/filter/search_rule web   # compact table
 opnsense.py post firewall/filter/add_rule --data @rule.json
 opnsense.py post firewall/filter/apply
 opnsense.py backup --out pre-change.xml
+opnsense.py guard firewall/filter/add_rule --data @rule.json --check 10.0.0.5:443
+opnsense.py audit pre-change.xml         # risky settings, offline
+opnsense.py diff pre-change.xml          # what changed since
+opnsense.py redact pre-change.xml --out share.xml
 ```
 
 Full reference, exit codes and naming rules:
 **[docs/cli.md](docs/cli.md)**.
+
+### It can undo its own mistakes
+
+`guard` writes, commits and then checks that the API and the services you name
+still answer. If they do not, it restores the previous configuration. The rollback
+uses the API, so it does not replace a dead-man switch for changes that could cut
+off the API itself.
+
+### It reviews a configuration without touching the firewall
+
+```
+$ opnsense.py audit config.xml
+1 high, 1 medium, 0 low
+
+[HIGH  ] NAT001  RDP published to the whole internet
+         at:  accounting server -> 192.168.1.20:3389
+         fix: Put the service behind a VPN, or restrict the source.
+[MEDIUM] FW005  Rule can never match: an earlier rule already matches everything
+         at:  lan: block guests (shadowed by: lan: allow all)
+         fix: Move it above the catch-all rule, or delete it.
+```
 
 ### It knows changes are two-phase
 
@@ -161,15 +184,15 @@ HA/CARP · backups and recovery · diagnostics and logs.
 Seventeen reference documents in
 [`skills/opnsense/references/`](skills/opnsense/references) carry the detail.
 [`pitfalls.md`](skills/opnsense/references/pitfalls.md) is the one to read first
-— traps verified against a running OPNsense 26.7 box:
+— traps verified against a running OPNsense 26.7 box or its source:
 
 - There is **no savepoint or automatic rollback** in the core API, contrary to
   what some third-party OPNsense tooling documents. A rule that locks you out
   stays locked in.
 - `apply` runs `filter reload skip_alias`, so deleting an alias leaves an
   orphaned pf table that only `pfctl -t <name> -T kill` removes.
-- The pf rule `label` is the API UUID — the only reliable join between the API
-  view and live packet counters.
+- Port forwards use `disabled` where filter rules use `enabled`, so the same
+  toggle call does the opposite.
 - `pfctl -sr` prints service names, not port numbers: 853 shows as `domain-s`.
 
 ---
@@ -183,8 +206,9 @@ box, and asks for confirmation before anything affecting reachability —
 management-interface rules, addressing, gateways, routes, network-wide DNS,
 firmware, reboots. Read-only queries proceed without ceremony.
 
-For the MCP server, `OPNSENSE_MCP_READONLY=1` refuses every write centrally
-while leaving the index and all reads working.
+For the MCP server, `OPNSENSE_MCP_READONLY=1` refuses every write centrally,
+whatever its HTTP method, while leaving the index and all reads working.
+Configurations read through it have their secrets removed.
 
 ---
 
@@ -193,13 +217,16 @@ while leaving the index and all reads working.
 ```
 AGENTS.md                cross-tool instructions (Codex, Gemini, OpenCode, Cursor, Zed, Aider)
 GEMINI.md                Gemini CLI entry point
-.claude-plugin/          Claude Code plugin manifest
+.claude-plugin/          Claude Code plugin and marketplace manifests
 skills/opnsense/
   SKILL.md               Claude Code skill
   references/            17 domain documents
   scripts/opnsense.py    CLI client
+  scripts/config_tools.py  audit, diff and redact
   scripts/mcp_server.py  MCP server (stdio, JSON-RPC 2.0)
-  scripts/data/          endpoints.json — the 2399-endpoint index
+  scripts/data/          endpoints.json — the endpoint index
+tools/build_index.py     rebuilds the index from OPNsense source
+tests/                   test suite with a simulated firewall
 integrations/            copyable rule files for Cursor, Copilot, Windsurf, Cline
 docs/integrations.md     per-tool setup, including every MCP config block
 docs/cli.md              full CLI and MCP reference
@@ -213,11 +240,12 @@ Built from the official OPNsense documentation and API reference
 (`docs.opnsense.org`), the FreeBSD `pf` and `pfctl` manuals, the OPNsense forum
 and issue tracker, and verification against a live OPNsense 26.7 / FreeBSD 15.1
 instance. Research was assembled with NotebookLM across 100 imported sources;
-every endpoint claim was then cross-checked against the scraped reference,
+every endpoint claim was then cross-checked against the API reference,
 because the synthesis got several exact endpoint names wrong and described a
 savepoint mechanism that does not exist.
 
-Endpoint data reflects the reference as published for the 26.x series.
+Endpoint data is generated from the `stable/26.7` branches of `opnsense/core` and
+`opnsense/plugins`.
 [docs/cli.md](docs/cli.md#regenerating-the-index) explains how to rebuild it for
 another release.
 

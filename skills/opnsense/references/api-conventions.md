@@ -27,32 +27,23 @@ snake_case, and there is no fallback:
 reach `addRuleAction`. Acronyms round-trip oddly in the docs —
 `get_alias_u_u_i_d` is `getAliasUUID`.
 
-Two exceptions where the docs' own form is the only one: `routes/routes` uses
-`addroute`, `delroute`, `getroute`, `searchroute`, `setroute`, `toggleroute` —
-all lowercase, no separator.
+Case and underscores in the command do not matter, because PHP method names are
+case-insensitive: `routes/routes/addroute` is also reachable as `add_route`.
 
-## The listed HTTP method is a guess
+## Methods and inherited actions
 
-The reference generator states plainly that it collects endpoints and their
-**"most likely call method"** — it is inferred from the code, not declared. So
-the method column is wrong in places: `wireguard/client/add_client` is published
-as `GET` when adding a peer is obviously a `POST`.
+The published reference lists a "most likely" method and leaves out actions
+inherited from a base class. The bundled index is built from the PHP controllers
+instead (`tools/build_index.py`), so it has both right: the method is the one the
+code checks for, and inherited actions such as `firewall/filter/apply` are
+present, marked `[inherited]`.
 
-Follow the semantics, not the table: reads are `GET`, and anything that creates,
-changes, deletes or triggers is `POST`. The client prints a note on a mismatch
-and sends the request regardless.
+`GET,POST` means the code does not insist on either. The client prints a note
+when you use an unexpected method, and sends the request anyway. `--force` skips
+the index for an endpoint your release has and the index lacks.
 
-## The reference is incomplete
-
-`docs.opnsense.org` generates its endpoint list per PHP class, so **actions
-inherited from a base class are missing**. The clearest case:
-`FilterBaseController` provides `apply` to `filter`, `d_nat`, `source_nat`,
-`one_to_one` and `npt`, but the reference only shows it under `filter_base`.
-`POST /api/firewall/filter/apply` works and is the correct call.
-
-The bundled index patches these back in and marks them `[inherited,
-undocumented]`. When you need something the index rejects but you believe
-exists, `--force` sends it anyway.
+A required URL parameter left out is also a **404**, because the router rejects
+the call before it reaches the controller. The client checks this beforehand.
 
 ## Discovering what the docs don't cover
 
@@ -70,7 +61,9 @@ exists, `--force` sends it anyway.
 
 Controllers built on `ApiMutableModelControllerBase` share one contract.
 
-**Search** — `POST`, returns a paged grid:
+**Search** — always `POST`. `searchPhrase`, `rowCount` and `current` are read from the
+POST body only, so a `GET` returns every row and silently ignores the filter. The
+`search` command does this for you. It returns a paged grid:
 
 ```json
 {"current": 1, "rowCount": 20, "searchPhrase": "", "sort": {}}
@@ -106,7 +99,9 @@ silent field reset.
 | `{"result": "failed", "validations": {...}}` | Nothing written. Keys name the bad fields. |
 | `{"result": "deleted"}` | Removed from `config.xml`. Not live yet. |
 | `{"status": "ok"}` | An apply/reconfigure succeeded. |
-| HTTP 401 | Wrong credential type, or the key's user lacks the privilege. |
+| `{"status": "failed"}`, `"not_found"`, `"Error (1)"` | It did not, still with HTTP 200. `revert_backup` and `reconfigure` report this way. |
+| HTTP 401 | Wrong key or secret, or GUI credentials. |
+| HTTP 403 | The key is valid, but its user lacks the privilege. |
 | HTTP 404 | Wrong controller segment far more often than a missing feature. |
 
 A 200 with `result: failed` is still a failure — check the body, not just the
@@ -115,6 +110,6 @@ status code.
 ## Privileges
 
 API keys inherit the privileges of the user that owns them. A key for a user
-without `page-firewall-rules` gets 401 on filter endpoints even though the key
+without `page-firewall-rules` gets 403 on filter endpoints even though the key
 is valid. For automation, create a dedicated user with only the pages it needs
 rather than reusing root.

@@ -10,7 +10,7 @@ python skills/opnsense/scripts/opnsense.py find port forward
 python skills/opnsense/scripts/opnsense.py show firewall/d_nat
 ```
 
-The API has 2399 endpoints and the names do not follow intuition: port forwards
+The API has over 2500 endpoints and the names do not follow intuition: port forwards
 are `firewall/d_nat`, static routes use `addroute`, and `firewall/filter/apply`
 is real but absent from the official reference because it is inherited from a
 base class. A guessed name gives a 404 that looks like a missing feature.

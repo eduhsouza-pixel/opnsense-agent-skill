@@ -12,9 +12,30 @@ push the last good config out of the window.
 ```bash
 python scripts/opnsense.py backup --out pre-change.xml     # GET core/backup/download/this
 python scripts/opnsense.py get core/backup/backups this    # list stored revisions
-python scripts/opnsense.py get core/backup/diff this <b1> <b2>
-python scripts/opnsense.py post core/backup/revert_backup <backup>
+python scripts/opnsense.py get core/backup/diff this config-<new>.xml config-<old>.xml
+python scripts/opnsense.py post core/backup/revert_backup config-<timestamp>.xml
 ```
+
+Revisions are named by their full file name, as returned in `id` by
+`core/backup/backups`. **The first one listed is the running configuration**, not
+the previous one: note its `id` *before* a change if you want to come back to it.
+
+`revert_backup` replaces `config.xml` and nothing else. Services and pf keep
+running the old settings until you also POST the matching `apply` or
+`reconfigure`. An unknown name answers HTTP 200 with `{"status": "not_found"}`.
+
+`guard` automates that sequence for a single change:
+
+```bash
+python scripts/opnsense.py guard firewall/filter/add_rule --data @rule.json \
+  --check 192.168.1.10:443
+```
+
+It records the current revision, writes, commits, then checks that the API and
+every `--check` target still answer. If not, it reverts and commits again. It
+refuses to revert when another change was saved in the meantime. The rollback
+uses the same API, so **it cannot help if the change cuts off the API itself**:
+for that, use the dead-man switch below.
 
 `core/backup/revert_backup` is a genuine API rollback to a stored revision — it
 is easy to miss because the *Backups* GUI page is legacy PHP, which leads a lot
@@ -27,6 +48,18 @@ that, copy the file in and reload:
 scp config.xml root@<host>:/conf/config.xml
 ssh root@<host> /usr/local/etc/rc.reload_all
 ```
+
+## Reviewing a configuration offline
+
+```bash
+python scripts/opnsense.py audit pre-change.xml          # risky settings
+python scripts/opnsense.py diff pre-change.xml           # against the running one
+python scripts/opnsense.py redact pre-change.xml --out share.xml
+```
+
+A backup contains password hashes, private keys and VPN secrets. Redact it before
+reading it into a conversation or attaching it to a ticket. Redaction goes by
+field name and value format, so check free-text fields such as custom options.
 
 ## ZFS boot environments
 
@@ -51,6 +84,10 @@ In escalating order of disruption.
 ```bash
 echo "pfctl -d" | at now + 5 minutes
 ```
+
+Run `atq` to confirm the job was queued before you rely on it. While the filter
+is off the box has no firewall and no NAT, so this is for getting back in, not
+for leaving unattended.
 
 If the new ruleset cuts you off, wait five minutes and the packet filter
 disables itself. Once you have confirmed access still works, cancel it:

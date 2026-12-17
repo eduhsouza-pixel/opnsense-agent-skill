@@ -6,7 +6,7 @@ When working with an OPNsense firewall, use the client at
 
 ## Endpoint names are not guessable
 
-The API has 2399 endpoints across 93 modules. Look one up before calling it:
+The API has over 2500 endpoints across 93 modules. Look one up before calling it:
 
 ```bash
 python skills/opnsense/scripts/opnsense.py find port forward

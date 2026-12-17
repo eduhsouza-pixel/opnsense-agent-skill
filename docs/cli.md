@@ -4,7 +4,7 @@
 
 ```
 usage: opnsense.py [-h] [--env ENV] [--timeout TIMEOUT] [--raw]
-                   {find,show,get,post,backup,probe} ...
+                   {find,show,get,post,search,guard,audit,diff,redact,backup,probe} ...
 ```
 
 | Global option | Meaning |
@@ -30,7 +30,8 @@ The REST API rejects GUI usernames and passwords with 401. Create a key pair at
 `POST /api/auth/user/addApiKey/<username>` if you already have one. The secret
 is displayed once and is not stored on the firewall.
 
-`find` and `show` read the bundled index and work with no credentials at all.
+`find`, `show`, `redact`, and `audit` or `diff` on files work with no credentials
+at all.
 
 ---
 
@@ -50,7 +51,7 @@ behaving.
 opnsense.py find <terms...> [--module MOD] [--limit N] [--json]
 ```
 
-Searches the offline index of 2399 endpoints. Matching happens in three tiers,
+Searches the offline endpoint index. Matching happens in three tiers,
 and the output tells you which one produced the result:
 
 1. **exact** — every term appears in the endpoint's module, controller, command
@@ -89,16 +90,17 @@ that controller.
 
 ```bash
 $ opnsense.py show firewall/d_nat
-/api/firewall/d_nat/ — 8 commands
+/api/firewall/d_nat/ — 16 commands
   POST      add_rule  (camel: addRule)
+  POST      apply  [inherited]
   POST      del_rule  params: $uuid  (camel: delRule)
   GET       get_rule  params: $uuid=null  (camel: getRule)
   ...
 commit changes with: POST /api/firewall/filter/apply
 ```
 
-Commands marked `[inherited, undocumented]` are real but absent from the
-official reference — see [Endpoint naming](#endpoint-naming).
+Commands marked `[inherited]` come from a base class; the official reference
+leaves them out.
 
 ## get
 
@@ -110,9 +112,24 @@ opnsense.py get <path> [args...] [--force]
 segments.
 
 ```bash
-opnsense.py get firewall/filter/search_rule
 opnsense.py get firewall/alias/get_item 5f0b...c3
-opnsense.py get core/backup/diff this 20260812 20260811
+opnsense.py get core/backup/diff this config-<new>.xml config-<old>.xml
+```
+
+## search
+
+```bash
+opnsense.py search <path> [phrase...] [--fields a,b] [--limit N] [--page N]
+                   [--param KEY=VALUE] [--json]
+```
+
+Queries a `search_*` grid and prints tab-separated rows. Rows must contain every
+word of the phrase. Exit code is 1 when nothing matched.
+
+```bash
+opnsense.py search firewall/alias/search_item blocked
+opnsense.py search firewall/filter/search_rule --param interface=wan
+opnsense.py search diagnostics/log/core/system error --limit 50
 ```
 
 ## post
@@ -141,6 +158,60 @@ anything.
 Prefer `--data @file.json` over an inline string — shell quoting mangles JSON,
 and the client says so explicitly when parsing fails.
 
+## guard
+
+```bash
+opnsense.py guard <path> [args...] [--data JSON|@file] [--check HOST:PORT]... [--wait N]
+```
+
+Runs one change end to end: note the current revision, write, commit, and verify
+that the API and every `--check` target still answer from this machine. If they do
+not within `--wait` seconds (default 10), it restores the revision and commits
+again.
+
+| `outcome` | Meaning |
+| --- | --- |
+| `applied` | Live and verified |
+| `refused` | OPNsense rejected the write; nothing was committed |
+| `rolled_back` | Verification failed and the previous configuration is back |
+| `rollback_failed` | Verification failed and the change is **still there**; `action` says what to do |
+
+Only `applied` exits 0. The rollback uses the same API, so it cannot help when the
+change cuts off the API itself. The commit also activates anything else already
+saved but not yet committed in that module.
+
+## audit, diff, redact
+
+```bash
+opnsense.py audit [FILE] [--fail-on high|medium|low] [--json]
+opnsense.py diff OLD [NEW] [--json]
+opnsense.py redact FILE [--out FILE]
+```
+
+Without `FILE`, `audit` reviews the running configuration; without `NEW`, `diff`
+compares against it. `--fail-on` exits 1 when a finding is at least that severe,
+for scheduled checks.
+
+| Check | Severity | Finding |
+| --- | --- | --- |
+| `FW001` | high | External interface accepts any source to any destination |
+| `FW002` | high | SSH or the web GUI reachable from any source |
+| `NAT001` | high | RDP, SMB, SSH, a database or similar published to any source |
+| `SYS001` | high | Web GUI over plain HTTP |
+| `SYS002` | high | Factory default root password |
+| `SYS006` | high | Packet filter disabled |
+| `FW005` | medium | Rule that can never match |
+| `SYS003` | medium | API key owned by root |
+| `SYS004` | medium | SSH accepts passwords |
+| `FW003`, `FW004` | low | Rules without description; disabled rules |
+| `AL001` | low | Unused alias |
+| `IF001` | low | External interface not blocking private or bogon networks |
+| `SYS005`, `SYS007` | low | SSH on all interfaces; anti-lockout rule off |
+
+The audit reads the configuration only. It does not see rules generated at load
+time, and a clean result is not proof that the firewall is secure. Redaction goes
+by field name and value format, so check free-text fields before sharing.
+
 ## backup
 
 ```bash
@@ -159,7 +230,7 @@ any change you might need to undo. Related endpoints for rollback:
 | Code | Meaning |
 | --- | --- |
 | 0 | Success |
-| 1 | The firewall refused the change (`result: failed` with validations), or a search matched nothing |
+| 1 | The firewall refused the change, a guarded change was not applied, `--fail-on` was met, or a search matched nothing |
 | 2 | Configuration, connectivity or endpoint error — the message says which |
 
 A 200 response carrying `{"result": "failed", "validations": {...}}` is treated
@@ -174,26 +245,25 @@ Three rules explain almost every 404:
   `alias_util`, `vlan_settings`.
 - **The command accepts both forms.** The reference publishes `add_rule`; the
   GUI calls `addRule`. Phalcon camelizes, so both reach `addRuleAction`.
-  Exception: `routes/routes` uses `addroute`, `searchroute`, `delroute` —
-  lowercase, no separator.
-- **The reference is incomplete and its method column is a guess.** It is
-  generated per PHP class, so inherited actions are missing —
-  `firewall/filter/apply` among them. And the generator states it records only
-  the "most likely call method", which is why `wireguard/client/add_client` is
-  published as `GET`. The client re-adds known inherited actions, and treats a
-  method mismatch as a note rather than a block.
+  Case and underscores do not matter here, so `routes/routes/addroute` is also
+  reachable as `add_route`.
+- **URL parameters are mandatory unless `show` prints a default.** Leaving one out
+  is a 404 on the firewall, so the client reports it before sending.
 
 `--force` skips index validation entirely, for an endpoint you know exists that
 the index does not carry.
 
 ## Regenerating the index
 
-`skills/opnsense/scripts/data/endpoints.json` reflects the reference as
-published for the 26.x series. The source pages are static Sphinx HTML at
-`https://docs.opnsense.org/development/api/{core,plugins}/<name>.html`, with
-five-cell tables (method, module, controller, command, parameters) — no
-JavaScript and no authentication, so `html.parser` from the standard library is
-enough to rebuild it for another release.
+`skills/opnsense/scripts/data/endpoints.json` is built from the PHP controllers
+of one OPNsense release. To rebuild it for another:
+
+```bash
+git clone --depth 1 -b stable/26.7 https://github.com/opnsense/core.git
+git clone --depth 1 -b stable/26.7 https://github.com/opnsense/plugins.git
+python tools/build_index.py --core core --plugins plugins --release 26.7
+python -m unittest discover -s tests    # also checks every documented endpoint
+```
 
 ---
 
@@ -207,13 +277,17 @@ The same capability is available as MCP tools via
 | --- | --- |
 | `opnsense_find_endpoint` | `find` |
 | `opnsense_describe_controller` | `show` |
+| `opnsense_search` | `search` |
 | `opnsense_get` | `get` |
 | `opnsense_post` | `post` (supports `dry_run`) |
+| `opnsense_guarded_change` | `guard` |
+| `opnsense_audit_config` | `audit` |
+| `opnsense_diff_config` | `diff` |
 | `opnsense_backup_config` | `backup` |
 | `opnsense_probe` | `probe` |
 
-`OPNSENSE_MCP_READONLY=1` makes `opnsense_post` refuse every call while leaving
-the index and all reads working.
+`OPNSENSE_MCP_READONLY=1` refuses every call that can change the firewall, whatever its
+HTTP method, while leaving the index, reads and searches working.
 
 ```bash
 python skills/opnsense/scripts/mcp_server.py --selftest

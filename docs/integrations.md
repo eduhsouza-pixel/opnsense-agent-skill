@@ -6,7 +6,7 @@ Two ways to consume this skill, and they compose:
   `skills/opnsense/scripts/opnsense.py` through its normal terminal tool. No
   extra process, no dependencies.
 - **MCP server** — `skills/opnsense/scripts/mcp_server.py` exposes the same
-  capability as six typed tools for any MCP-speaking client.
+  capability as ten typed tools for any MCP-speaking client.
 
 Both need Python 3.8+ and nothing else. Credentials come from the environment or
 a `.env` file; see [`.env.example`](../.env.example).
@@ -73,13 +73,18 @@ and implements the MCP protocol directly, so there is no SDK to install.
 | --- | --- | --- |
 | `opnsense_find_endpoint` | not needed | Search the offline index by keyword or concept |
 | `opnsense_describe_controller` | not needed | List a controller's commands and its commit endpoint |
-| `opnsense_get` | required | Read-only API call |
+| `opnsense_search` | required | Query a grid as a compact table |
+| `opnsense_get` | required | GET call; configuration downloads are redacted |
 | `opnsense_post` | required | **Mutates the firewall**; supports `dry_run` |
+| `opnsense_guarded_change` | required | **Mutates the firewall**: write, commit, verify, revert on failure |
+| `opnsense_audit_config` | only for the running config | Review a configuration for risky settings |
+| `opnsense_diff_config` | only for the running config | Compare two configurations, secrets hidden |
 | `opnsense_backup_config` | required | Download the running `config.xml` |
 | `opnsense_probe` | required | Connectivity, auth, version |
 
 Set `OPNSENSE_MCP_READONLY=1` to refuse every write while leaving the index and
 all reads working — a good default for a shared or exploratory setup.
+Credentials can also come from a `.env` file: set `OPNSENSE_ENV_FILE` to its path.
 
 ### Configuration
 
@@ -202,7 +207,7 @@ printf '%s\n' \
  | python skills/opnsense/scripts/mcp_server.py
 ```
 
-You should get a `serverInfo` block naming `opnsense`, then six tools.
+You should get a `serverInfo` block naming `opnsense`, then ten tools.
 
 ---
 

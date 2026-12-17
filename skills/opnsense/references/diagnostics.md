@@ -30,10 +30,11 @@ python scripts/opnsense.py get  diagnostics/firewall/stats
 python scripts/opnsense.py post diagnostics/firewall/kill_states --data '{"filter":"192.168.1.50"}'
 ```
 
-`stats` is **per interface**, not per rule. To attribute traffic to a specific
-rule, join on the UUID, which pf carries as the rule label:
+`stats` is **per interface**, not per rule. For hit counters per rule, ask the
+rule grid for them, or join on the UUID, which pf carries as the rule label:
 
 ```bash
+python scripts/opnsense.py search firewall/filter/search_rule --param show_all=1 --json
 ssh root@<host> 'pfctl -sr -vv' | grep -A2 <uuid>
 ssh root@<host> 'pfctl -si'        # global counters
 ssh root@<host> 'pfctl -ss'        # state table
@@ -47,6 +48,17 @@ states — pf keeps established connections alive under the old decision.
 Circular `clog` files are gone. Logs are plain text, rotated daily, under
 `/var/log/<application>/<application>_YYYYMMDD.log`, with `latest.log`
 symlinking the current one.
+
+Every log is readable through the API as `diagnostics/log/<module>/<scope>`. The
+system logs use the module `core`:
+
+```bash
+python scripts/opnsense.py search diagnostics/log/core/system error --limit 50
+python scripts/opnsense.py search diagnostics/log/core/audit
+python scripts/opnsense.py search diagnostics/log/core/filter 192.168.1.50
+```
+
+Appending `/clear` to a POST erases that log.
 
 ```bash
 python scripts/opnsense.py get  diagnostics/firewall/log
@@ -111,7 +123,7 @@ ssh root@<host> 'drill @127.0.0.1 example.com'
 
 ## Traffic and flows
 
-`diagnostics/traffic/_interface` and `_top` give live throughput; `stream` is a
+`diagnostics/traffic/interface` and `top/<interfaces>` give live throughput; `stream` is a
 server-sent-event feed. `diagnostics/networkinsight` exposes NetFlow data once
 `diagnostics/netflow` is configured and enabled.
 

@@ -17,14 +17,14 @@ Commit with `POST /api/kea/service/reconfigure`.
 | Controller | Purpose |
 | --- | --- |
 | `dhcpv4` / `dhcpv6` | `subnet`, `reservation`, `option`, `peer` (and `pd_pool` for v6) |
-| `leases` | `search`, `del_lease` |
+| `leases4` / `leases6` | `search`, `del_lease` (there is no `kea/leases`) |
 | `ctrl_agent` | Control agent — needed for API-driven management and HA |
 | `ddns` | Dynamic DNS updates |
 | `service` | `reconfigure`, `restart`, `start`, `stop`, `status` |
 
 ```bash
 python scripts/opnsense.py get kea/dhcpv4/search_subnet
-python scripts/opnsense.py get kea/leases/search
+python scripts/opnsense.py search kea/leases4/search
 ```
 
 ### A subnet
@@ -88,7 +88,7 @@ Afterwards:
 ## Diagnosing
 
 ```bash
-python scripts/opnsense.py get kea/leases/search
+python scripts/opnsense.py search kea/leases4/search
 python scripts/opnsense.py get dnsmasq/leases/search
 python scripts/opnsense.py get diagnostics/interface/search_arp
 ssh root@<host> 'tail -f /var/log/dhcpd/latest.log'

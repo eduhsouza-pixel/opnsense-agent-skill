@@ -43,8 +43,7 @@ python scripts/opnsense.py post auth/group/add --data \
 
 Privileges are page-scoped (`page-firewall-rules`, `page-firewall-alias`,
 `page-diagnostics-*`, and so on). A key whose user lacks the privilege gets
-**401**, which reads identically to a bad credential — check privileges before
-assuming the key is wrong.
+**403**; a wrong key or secret gets **401**.
 
 ## The read-only privilege is not a hard boundary
 

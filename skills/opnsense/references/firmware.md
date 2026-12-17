@@ -8,8 +8,8 @@ Controller `core/firmware` — 26 endpoints, the widest core controller.
 python scripts/opnsense.py get  core/firmware/status      # pending updates
 python scripts/opnsense.py get  core/firmware/running     # current version
 python scripts/opnsense.py get  core/firmware/info        # packages and repos
-python scripts/opnsense.py get  core/firmware/health      # integrity check
-python scripts/opnsense.py get  core/firmware/changelog <version>
+python scripts/opnsense.py post core/firmware/health      # starts an integrity check
+python scripts/opnsense.py post core/firmware/changelog <version>
 python scripts/opnsense.py post core/firmware/update      # package updates
 python scripts/opnsense.py post core/firmware/upgrade     # major upgrade
 python scripts/opnsense.py get  core/firmware/upgradestatus
@@ -86,11 +86,13 @@ maintainer has told you otherwise.
 ## Audit
 
 ```bash
-python scripts/opnsense.py get core/firmware/audit
-python scripts/opnsense.py get core/firmware/connection
-python scripts/opnsense.py get core/firmware/license
+python scripts/opnsense.py post core/firmware/audit
+python scripts/opnsense.py post core/firmware/connection
+python scripts/opnsense.py post core/firmware/license <pkg>
 ```
 
 `audit` runs the security and integrity checks; `connection` verifies the box
 can reach its mirror, which is the first thing to check when updates stop
-appearing.
+appearing. Like updates, these are background jobs: the POST returns at once and
+the output arrives through `core/firmware/upgradestatus`. A GET answers
+`{"status": "failure"}` and starts nothing.

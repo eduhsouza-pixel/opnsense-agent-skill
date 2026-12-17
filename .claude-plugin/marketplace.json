@@ -1,0 +1,13 @@
+{
+  "name": "opnsense-agent-skill",
+  "owner": {
+    "name": "eduhsouza-pixel"
+  },
+  "plugins": [
+    {
+      "name": "opnsense-agent-skill",
+      "source": "./",
+      "description": "Agentic administration of OPNsense firewalls: REST API, configd and shell, with guarded changes and an offline configuration audit."
+    }
+  ]
+}

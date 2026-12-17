@@ -11,7 +11,7 @@ Skill files live in `skills/opnsense/`. Client:
 
 ## Never guess an endpoint name
 
-2399 endpoints across 93 modules, and the names are not predictable. Port
+Over 2500 endpoints across 93 modules, and the names are not predictable. Port
 forwards are `firewall/d_nat` — `firewall/dnat` is a 404. Static routes use
 `addroute`, lowercase and unseparated. `firewall/filter/apply` works but is
 missing from the official reference, because that reference is generated per PHP

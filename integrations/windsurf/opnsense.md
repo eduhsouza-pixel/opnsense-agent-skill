@@ -10,7 +10,7 @@ Client: `python skills/opnsense/scripts/opnsense.py`. References:
 
 ## Look endpoints up, never guess
 
-2399 endpoints, 93 modules, unpredictable names. Port forwards are
+Over 2500 endpoints, 93 modules, unpredictable names. Port forwards are
 `firewall/d_nat` (`firewall/dnat` 404s). Static routes use `addroute`.
 `firewall/filter/apply` works but is missing from the official reference, which
 is generated per PHP class and drops inherited actions.

@@ -1,32 +1,32 @@
 # Firewall rules
 
 Controller `firewall/filter`. Commit with `POST /api/firewall/filter/apply`
-(inherited from `FilterBaseController`, so it is absent from the published
-reference — it works).
+(inherited from `FilterBaseController`, so the published reference omits it).
 
 ## Endpoints
 
 | Method | Command | Params |
 | --- | --- | --- |
-| GET | `search_rule` | grid query |
+| POST | `search_rule` | grid query; `interface`, `category` and `show_all` narrow or enrich it |
 | GET | `get_rule` | `<uuid>` (blank returns a default model) |
 | POST | `add_rule` | body `{"rule": {...}}` |
 | POST | `set_rule` | `<uuid>` |
 | POST | `del_rule` | `<uuid>` |
 | POST | `toggle_rule` | `<uuid>[/<enabled>]` |
-| GET | `toggle_rule_log` | `<uuid>/<log>` |
-| POST | `move_rule_before` | `<selected_uuid>/<target_uuid>` |
+| POST | `toggle_rule_log` | `<uuid>/<log>` |
+| POST | `move_rule_before` | `<selected_uuid>[,<uuid>...]/<target_uuid>` |
 | GET | `get_interface_list` | valid interface keys |
-| GET | `download_rules` / POST `upload_rules` | bulk JSON export/import |
+| GET | `download_rules` / POST `upload_rules` | bulk **CSV** export/import (upload takes the CSV text in `payload`) |
 | POST | `flush_inspect_cache` | |
 | POST | `apply` | commit (inherited) |
 
 ## Scope
 
-These endpoints manage the **Automation** ruleset (*Firewall > Automation >
-Filter*), which is evaluated alongside the classic per-interface rules from
-*Firewall > Rules*. Rules you create by API appear under Automation, not on the
-legacy pages — this surprises people who go looking for them in the GUI.
+Rules written here are stored under `OPNsense/Firewall/Filter/rules` in
+`config.xml`. Older rules from the per-interface pages live under `filter/rule`
+instead, and both are active at once. `search_rule` lists both, plus the rules
+OPNsense generates itself, but only the first kind can be edited through this
+controller.
 
 ## Rule fields
 
@@ -82,11 +82,20 @@ python scripts/opnsense.py post firewall/filter/add_rule --data @rule.json
 python scripts/opnsense.py post firewall/filter/apply
 ```
 
+Or let the client do the write, the commit and the verification, and put the old
+configuration back if something you depend on stops answering:
+
+```bash
+python scripts/opnsense.py guard firewall/filter/add_rule --data @rule.json \
+  --check 192.168.1.10:443
+```
+
 Verify it landed and is actually matching traffic:
 
 ```bash
-python scripts/opnsense.py get firewall/filter/search_rule
-ssh root@<host> 'pfctl -sr -vv' | grep -A2 <uuid>
+python scripts/opnsense.py search firewall/filter/search_rule HTTPS
+python scripts/opnsense.py search firewall/filter/search_rule --param show_all=1 \
+  --param interface=lan --json      # includes hit counters per rule
 ```
 
 ## Ordering

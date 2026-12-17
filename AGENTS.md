@@ -26,11 +26,12 @@ python skills/opnsense/scripts/opnsense.py probe
 
 ## Never guess an endpoint name
 
-The API has 2399 endpoints across 93 modules, and the names are not what you
+The API has over 2500 endpoints across 93 modules, and the names are not what you
 would predict:
 
 - Port forwards live at `firewall/d_nat`. `firewall/dnat` returns 404.
-- The published reference lists `add_rule`; the GUI calls `addRule`. Both work.
+- Kea leases live at `kea/leases4` and `kea/leases6`; there is no `kea/leases`.
+- `add_rule` and `addRule` both work.
 - Static routes use `addroute` — lowercase, no separator.
 - `firewall/filter/apply` works but is **absent from the official reference**,
   because the reference is generated per PHP class and this action is inherited.
@@ -65,6 +66,9 @@ keys name the fields to fix. HTTP 200 with that body is still a failure.
 Skipping the commit leaves a landmine: the change sits in `config.xml` and is
 applied silently the next time anyone touches that module or the box reboots.
 
+To list or filter rows use `search <path> [phrase]`. A `get` on a `search_*`
+endpoint ignores the filter.
+
 Use `--dry-run` to preview the request and its commit step without sending.
 
 ## Before changing a firewall you cannot physically reach
@@ -74,11 +78,20 @@ API, despite what some third-party OPNsense tooling claims. A rule that locks
 you out stays locked in.
 
 1. Back up: `python skills/opnsense/scripts/opnsense.py backup --out pre-change.xml`
-2. Arm a dead-man switch over SSH before touching filter rules:
+2. Make the change with `guard <path> --data @file --check HOST:PORT`. It commits,
+   verifies, and restores the previous configuration on failure. It cannot undo a
+   change that cuts off the API itself.
+3. Arm a dead-man switch over SSH before touching filter rules:
    `echo "pfctl -d" | at now + 5 minutes` (cancel with `atq` / `atrm` once you
    have confirmed access still works).
-3. Snapshot the VM, or use `core/snapshots` on ZFS.
-4. Add the permissive rule and commit **before** removing the old one.
+4. Snapshot the VM, or use `core/snapshots` on ZFS.
+5. Add the permissive rule and commit **before** removing the old one.
+
+## Reviewing a configuration
+
+`audit [FILE]` reports risky settings, `diff OLD [NEW]` compares configurations
+and `redact FILE` strips secrets. Never read a raw `config.xml` into the
+conversation: it holds password hashes and private keys. Redact it first.
 
 ## Working style
 
@@ -88,7 +101,7 @@ you out stays locked in.
   interface, interface addressing, gateways, routes, DNS for the whole network,
   firmware upgrades, reboots. Read-only queries need no confirmation.
 - Correlate pf with the API by UUID — the rule `label` in `pfctl -sr` is the API
-  UUID, and it is the only reliable join between the two views.
+  UUID. `search_rule` with `show_all=1` also returns hit counters.
 - Prefer the API over SSH. Drop to the shell only for what has no endpoint
   (`pfctl`, `tcpdump`, template debugging), and say why.
 

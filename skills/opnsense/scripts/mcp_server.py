@@ -5,8 +5,8 @@ Speaks JSON-RPC 2.0 over stdio, so any MCP client can use it without installing
 an SDK. Wraps opnsense.py, which lives beside this file.
 
 Credentials come from the environment (see .env.example). Set
-OPNSENSE_MCP_READONLY=1 to refuse every mutating call — the endpoint index and
-all GET tools keep working.
+OPNSENSE_MCP_READONLY=1 to refuse every mutating call, whatever its HTTP method —
+the endpoint index, reads and searches keep working.
 
 Run directly to self-test:  python mcp_server.py --selftest
 """
@@ -17,11 +17,12 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config_tools  # noqa: E402
 import opnsense as opn  # noqa: E402
 
 PROTOCOL_VERSION = "2025-06-18"
 SUPPORTED_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
-SERVER_INFO = {"name": "opnsense", "version": "1.1.0"}
+SERVER_INFO = {"name": "opnsense", "version": "1.2.0"}
 
 
 def readonly() -> bool:
@@ -34,7 +35,7 @@ TOOLS = [
     {
         "name": "opnsense_find_endpoint",
         "description": (
-            "Search the offline index of 2399 OPNsense API endpoints by keyword. "
+            "Search the offline index of OPNsense API endpoints by keyword. "
             "ALWAYS use this before calling opnsense_get or opnsense_post — endpoint "
             "names are not guessable (port forwards live at firewall/d_nat, not "
             "firewall/dnat). Works without credentials."
@@ -66,8 +67,9 @@ TOOLS = [
     {
         "name": "opnsense_get",
         "description": (
-            "GET an OPNsense API endpoint — read-only. Path is module/controller/command, "
-            "e.g. 'firewall/filter/search_rule'. Extra URL segments go in args."
+            "GET an OPNsense API endpoint. Path is module/controller/command, e.g. "
+            "'firewall/filter/get_rule'. Extra URL segments go in args. To list or filter "
+            "rows use opnsense_search: a GET on a search_* endpoint ignores the filter."
         ),
         "inputSchema": {
             "type": "object",
@@ -76,6 +78,71 @@ TOOLS = [
                 "args": {"type": "array", "items": {"type": "string"}},
             },
             "required": ["path"],
+        },
+    },
+    {
+        "name": "opnsense_search",
+        "description": (
+            "Query a search_* grid endpoint and return a compact table. Read-only. Prefer "
+            "this over opnsense_get for lists. For firewall/filter/search_rule, "
+            "params {'show_all': '1'} adds per-rule hit counters, and "
+            "{'interface': 'wan'} restricts the list to one interface."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "e.g. 'firewall/alias/search_item'"},
+                "phrase": {"type": "string", "description": "Words every row must contain"},
+                "fields": {"type": "array", "items": {"type": "string"}, "description": "Columns to return"},
+                "limit": {"type": "integer", "default": 50},
+                "page": {"type": "integer", "default": 1},
+                "params": {"type": "object", "description": "Extra grid parameters"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "opnsense_guarded_change",
+        "description": (
+            "Write ONE change, commit it, verify the API and any checks still answer, and "
+            "restore the previous configuration if they do not. MUTATES the firewall. "
+            "Prefer this over opnsense_post for anything that could break connectivity. It "
+            "cannot roll back if the API itself becomes unreachable."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "The write, e.g. 'firewall/filter/add_rule'"},
+                "args": {"type": "array", "items": {"type": "string"}},
+                "body": {"type": "object"},
+                "checks": {"type": "array", "items": {"type": "string"},
+                           "description": "host:port TCP services that must stay reachable"},
+            },
+            "required": ["path"],
+        },
+    },
+    {
+        "name": "opnsense_audit_config",
+        "description": (
+            "Review a configuration for risky settings: internet-exposed management, any-any "
+            "rules, published RDP/SMB/databases, default password, unreachable rules, unused "
+            "aliases. Read-only. Uses the running configuration unless config_path is given."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"config_path": {"type": "string", "description": "A saved config.xml"}},
+        },
+    },
+    {
+        "name": "opnsense_diff_config",
+        "description": (
+            "Semantic diff between a saved config.xml and another one, or the running "
+            "configuration when new_path is omitted. Read-only; secret values are hidden."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"old_path": {"type": "string"}, "new_path": {"type": "string"}},
+            "required": ["old_path"],
         },
     },
     {
@@ -115,6 +182,16 @@ TOOLS = [
 ]
 
 
+# Hints clients use to decide which calls need a confirmation prompt.
+for _tool in TOOLS:
+    _writes = _tool["name"] in ("opnsense_post", "opnsense_guarded_change")
+    _tool["annotations"] = {
+        # opnsense_get stays unmarked: a few OPNsense actions change state on GET.
+        "readOnlyHint": not _writes and _tool["name"] not in ("opnsense_get", "opnsense_backup_config"),
+        "destructiveHint": _writes,
+    }
+
+
 def tool_find(a):
     query = str(a.get("query", ""))
     limit = int(a.get("limit") or 40)
@@ -147,7 +224,7 @@ def tool_describe(a):
     for r in rows:
         extra = f"  camel: {r['camel']}" if r["camel"] else ""
         params = f"  params: {r['p']}" if r["p"] else ""
-        note = "  [inherited, missing from the published reference]" if r.get("inherited") else ""
+        note = "  [inherited]" if r.get("inherited") else ""
         lines.append(f"  {r['m']:9} {r['cmd']}{params}{extra}{note}")
     target = opn.resolve_apply(mod, ctl)
     if target:
@@ -155,52 +232,76 @@ def tool_describe(a):
     return "\n".join(lines)
 
 
-def tool_get(a):
-    payload = opn.request("GET", str(a["path"]), a.get("args") or [])
-    return json.dumps(payload, indent=2, ensure_ascii=False)
-
-
-def tool_post(a):
-    path = str(a["path"])
-    parts = path.strip("/").split("/")
-    mod, ctl = (parts + ["", ""])[:2]
-    cmd = parts[2] if len(parts) > 2 else ""
-    target = opn.resolve_apply(mod, ctl) if mod and ctl else None
-    needs_commit = target and cmd not in opn.COMMIT_COMMANDS
-
-    if a.get("dry_run"):
-        out = [f"DRY RUN  POST /api/{path}" + ("/" + "/".join(map(str, a.get("args") or []))
-                                               if a.get("args") else ""),
-               "body: " + json.dumps(a.get("body") or {}, ensure_ascii=False)]
-        if needs_commit:
-            out.append(f"then commit: POST /api/{target}")
-        return "\n".join(out)
-
-    if readonly():
+def require_writable(path, args=None):
+    path, args = opn.split_path(path, args)
+    row = opn.index_lookup(path)
+    if readonly() and (row is None or opn.is_write(row, args)):
         raise opn.ApiError(
             "refused: this server runs with OPNSENSE_MCP_READONLY=1, so writes are "
             "disabled. Unset it to allow changes."
         )
 
+
+def tool_get(a):
+    path = str(a["path"])
+    require_writable(path, a.get("args"))
+    payload = opn.request("GET", path, a.get("args") or [])
+    raw = payload.get("_raw") if isinstance(payload, dict) else None
+    if raw and "<opnsense" in raw:
+        # A whole configuration would put every password and key in the transcript.
+        text, count = config_tools.redact(raw)
+        return f"{text}\n({count} secrets removed; use opnsense_backup_config for a full copy)"
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def tool_search(a):
+    params = a.get("params") or {}
+    payload = opn.search_rows(str(a["path"]), str(a.get("phrase") or ""),
+                              int(a.get("limit") or 50), int(a.get("page") or 1), params)
+    return opn.format_rows(payload, a.get("fields"))
+
+
+def tool_post(a):
+    path = str(a["path"])
+    if a.get("dry_run"):
+        return opn.preview(path, a.get("args"), a.get("body"))
+    require_writable(path, a.get("args"))
     payload = opn.request("POST", path, a.get("args") or [], body=a.get("body"))
     text = json.dumps(payload, indent=2, ensure_ascii=False)
     if opn.failed(payload):
-        raise opn.ApiError("the firewall refused the change; nothing was saved:\n" + text)
-    if needs_commit:
+        raise opn.ApiError("OPNsense reported a failure, so this did not take effect:\n" + text)
+    target = opn.commit_step(path)
+    if target:
         text += (f"\n\nSaved to config.xml only — NOT live yet. Commit with:\n"
                  f"  opnsense_post(path=\"{target}\")")
     return text
 
 
+def tool_guard(a):
+    path = str(a["path"])
+    require_writable(path, a.get("args"))
+    outcome = opn.guarded_change(path, a.get("args"), a.get("body"), a.get("checks") or [])
+    text = json.dumps(outcome, indent=2, ensure_ascii=False)
+    if outcome["outcome"] != "applied":
+        raise opn.ApiError("the change is not in effect as requested:\n" + text)
+    return text
+
+
 def tool_backup(a):
     out = str(a.get("out_path") or "config-backup.xml")
-    payload = opn.request("GET", "core/backup/download", ["this"])
-    text = payload.get("_raw") if isinstance(payload, dict) else None
-    if text is None or not str(text).lstrip().startswith("<?xml"):
-        raise opn.ApiError("did not receive a config.xml from the firewall")
-    with open(out, "w", encoding="utf-8") as fh:
-        fh.write(text)
-    return f"Saved {out} ({len(text)} bytes)"
+    text = opn.download_config()
+    opn.save_private(out, text)
+    return f"Saved {out} ({len(text)} bytes). It contains secrets: do not read it back or commit it."
+
+
+def tool_audit(a):
+    findings = config_tools.audit(opn.read_config(a.get("config_path")))
+    return config_tools.format_audit(findings)
+
+
+def tool_diff(a):
+    rows = config_tools.diff(opn.read_config(str(a["old_path"])), opn.read_config(a.get("new_path")))
+    return config_tools.format_diff(rows)
 
 
 def tool_probe(a):
@@ -219,7 +320,11 @@ HANDLERS = {
     "opnsense_find_endpoint": tool_find,
     "opnsense_describe_controller": tool_describe,
     "opnsense_get": tool_get,
+    "opnsense_search": tool_search,
     "opnsense_post": tool_post,
+    "opnsense_guarded_change": tool_guard,
+    "opnsense_audit_config": tool_audit,
+    "opnsense_diff_config": tool_diff,
     "opnsense_backup_config": tool_backup,
     "opnsense_probe": tool_probe,
 }
@@ -267,7 +372,7 @@ def handle(msg):
             text = fn(params.get("arguments") or {})
             return result(rid, {"content": [{"type": "text", "text": text}],
                                 "isError": False})
-        except opn.ApiError as exc:
+        except (opn.ApiError, config_tools.ConfigError) as exc:
             # Tool-level failures go back as results so the model can react,
             # rather than as protocol errors the client may swallow.
             return result(rid, {"content": [{"type": "text", "text": f"error: {exc}"}],
@@ -283,6 +388,8 @@ def handle(msg):
 
 
 def serve(stdin=None, stdout=None):
+    opn.use_utf8()  # MCP requires UTF-8; Windows pipes default to a legacy code page
+    opn.load_dotenv(os.environ.get("OPNSENSE_ENV_FILE"))
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
     for line in stdin:
@@ -315,7 +422,7 @@ def selftest():
 
     r = handle({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = [t["name"] for t in r["result"]["tools"]]
-    checks.append(("tools/list returns 6 tools", len(names) == 6))
+    checks.append(("tools/list returns 10 tools", len(names) == 10))
     checks.append(("every tool has a handler", all(n in HANDLERS for n in names)))
 
     r = handle({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
